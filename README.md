@@ -356,7 +356,7 @@ MAIL_FROM=MIS Alumni Portal <no-reply@mis-alumni.local>
 PORTAL_URL=http://localhost:3000
 ```
 
-`MAIL_PROVIDER=console` (or leaving the credentials empty) keeps the portal working without an account. The admin panel's **Mail** page shows which provider is live, the host, and the From line — never the password.
+Only the sandbox is in scope: production delivery (Mailtrap's separate Email Sending product, or any other provider) is deliberately not configured, so no message can reach a real recipient from this project. Leaving `MAIL_PROVIDER` unset makes the service choose `smtp` as soon as the credentials exist and `console` otherwise, so a fresh clone still registers and resets passwords without an account anywhere. The admin panel's **Mail** page shows which provider is live, the host, and the From line — never the password.
 
 ## Getting Started
 
