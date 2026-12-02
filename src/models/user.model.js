@@ -84,6 +84,13 @@ async function update(id, fields) {
   return findById(id);
 }
 
+// UPDATE — AUTH ONLY. Writes a new password hash from the reset flow. Kept apart
+// from update() so no ordinary form can reach the column.
+async function updatePassword(id, passwordHash) {
+  const [result] = await db.query('UPDATE users SET password_hash = ? WHERE id = ?', [passwordHash, id]);
+  return result.affectedRows > 0;
+}
+
 // DELETE
 async function remove(id) {
   const user = await findById(id);
@@ -95,4 +102,4 @@ async function remove(id) {
   return user;
 }
 
-module.exports = { ROLES, create, findAll, findById, findCredentials, countByRole, update, remove };
+module.exports = { ROLES, create, findAll, findById, findCredentials, countByRole, update, updatePassword, remove };

@@ -7,11 +7,17 @@
 // Signing in is what unlocks the directory and the write routes; the guards
 // themselves live in src/middleware/auth.js and are attached in the route files,
 // so no controller decides who may call it.
+//
+// Outbound mail goes through src/services/mail.service.js, never directly to a
+// mail server: controller -> service -> provider (see the README architecture
+// section). A failed welcome message is logged and swallowed, because an account
+// that exists must not be rolled back by a mail server.
 
 const UserModel = require('../models/user.model');
 const { hashPassword, verifyPassword } = require('../lib/password');
 const { COOKIE_NAME } = require('../lib/session');
 const { safeNext } = require('../lib/http');
+const mailService = require('../services/mail.service');
 
 const USERNAME_PATTERN = /^[a-zA-Z0-9._-]{3,100}$/;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -97,6 +103,10 @@ async function register(req, res) {
     req.session[SESSION_USER] = { id: user.id, username: user.username, role: user.role };
     await saveSession(req);
 
+    // Fire and forget: sendWelcome() catches its own errors, so a mail outage cannot
+    // turn a successful registration into a 500.
+    await mailService.sendWelcome(user);
+
     return res.redirect(`/users?registered=${encodeURIComponent(user.username)}`);
   } catch (err) {
     if (err.code === 'ER_DUP_ENTRY') {
@@ -120,6 +130,8 @@ function loginForm(req, res) {
     errors: [],
     values: { email: '' },
     next: safeNext(req.query.next) || '',
+    // Set after a successful reset, so the form says so instead of looking idle.
+    resetDone: req.query.reset === '1',
   });
 }
 
@@ -149,7 +161,7 @@ async function login(req, res) {
   if (!email) errors.push('Field "email" is required.');
   if (!password) errors.push('Field "password" is required.');
   if (errors.length > 0) {
-    return res.status(400).render('auth/login', { errors, values, next });
+    return res.status(400).render('auth/login', { errors, values, next, resetDone: false });
   }
 
   const credentials = await UserModel.findCredentials(email);
@@ -163,6 +175,7 @@ async function login(req, res) {
       errors: ['Email or password is incorrect.'],
       values,
       next,
+      resetDone: false,
     });
   }
 

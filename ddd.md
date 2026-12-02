@@ -1,6 +1,6 @@
 # DDD — MIS Alumni Portal (Basic Domain Design)
 
-Status: implemented. The `users`, `donate`, `announcements`, `job_postings`, and `job_applications` tables exist in MySQL (migrations 001–006 in `src/db/migrations/`). All five models are backed by their tables; Donation, Job Posting, and Job Application endpoints are implemented (JSON API, direct and nested routes). Validation rules are listed in section 7. `password_hash` and `role` were added by migration 007 and the self-service register flow fills both; sign-in and role enforcement are still **not implemented** (section 8).
+Status: implemented. The `users`, `donate`, `announcements`, `job_postings`, `job_applications`, and `password_resets` tables exist in MySQL (migrations 001–008 in `src/db/migrations/`). All five models are backed by their tables; Donation, Job Posting, and Job Application endpoints are implemented (JSON API, direct and nested routes). Validation rules are listed in section 7. `password_hash` and `role` were added by migration 007 and the self-service register flow fills both; sign-in and role enforcement are still **not implemented** (section 8).
 
 ## 1. Ubiquitous Language
 
@@ -96,7 +96,7 @@ ALTER TABLE users
   ADD COLUMN role ENUM('alumni','employer','staff','admin') NOT NULL DEFAULT 'alumni' AFTER password_hash;
 ```
 
-`password_hash` stores `scrypt$<salt>$<hash>` (see `src/lib/password.js`) and is never part of a model read. `role` is written only by the register flow, which always writes `'alumni'`; the API does not accept a role in its request body. No code path reads the Role yet — the column exists, the enforcement does not.
+`password_hash` stores `scrypt$<salt>$<hash>` (see `src/lib/password.js`) and is never part of an ordinary model read; only `findCredentials` (sign-in) and the reset flow's `updatePassword` touch it. `role` is written by the register flow as `'alumni'` and afterwards only by an administrator (`/admin/users`, `PATCH /api/users/:id` with `role`). Enforcement is described in section 8.
 
 ### donate table
 
@@ -178,6 +178,30 @@ CREATE TABLE job_applications (
   CONSTRAINT uq_job_application UNIQUE (job_posting_id, user_id)
 ) ENGINE=InnoDB;
 ```
+
+#### password_resets — applied by migration 008
+
+A reset request is a token the department never sees: the emailed value is random, and the row keeps only its hash.
+
+| Column | Type | Constraints |
+|--------|------|-------------|
+| id | BIGINT UNSIGNED | PK, auto increment |
+| user_id | BIGINT UNSIGNED | NOT NULL, FK to `users(id)` ON DELETE CASCADE — deleting an account drops its pending resets |
+| token_hash | CHAR(64) | NOT NULL, UNIQUE — SHA-256 of the token, so a table dump cannot be replayed |
+| expires_at | DATETIME | NOT NULL — one hour after issue |
+| used_at | DATETIME | NULL — set when the token is spent; a used token is refused |
+| created_at | TIMESTAMP | NOT NULL, DEFAULT CURRENT_TIMESTAMP |
+
+Invariants: a token is valid only while `used_at IS NULL AND expires_at > NOW()`; a successful reset writes the new hash and spends the row in the same request; requesting a new link does not invalidate an older one, so a second email cannot lock a visitor out.
+
+### External services (outside the aggregate)
+
+Two integrations leave the process. Both follow controller -> service -> provider, so no controller knows a host name, and both have a defined failure mode in the README Architecture section.
+
+| Service | Provider | Data it reads or writes | Failure mode |
+|---------|----------|------------------------|--------------|
+| Mail (SMTP, Mailtrap sandbox by default) | `src/providers/mail/smtp.provider.js` | Sends the welcome message, the reset link, and the admin test message | Welcome: logged and swallowed (the account survives). Reset: `502` on the form. Test: the panel shows the provider's error |
+| Exchange rates | `src/providers/rates/frankfurter.provider.js` | ECB reference rates, used to total the donation ledger in TRY | Cached for an hour; when unreachable the dashboard shows the raw sum and says rates are unavailable |
 
 ## 5. Relationships
 

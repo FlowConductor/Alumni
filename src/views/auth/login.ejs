@@ -44,12 +44,18 @@
   <div class="form-actions">
     <button class="btn btn--primary" type="submit">Sign in</button>
     <a class="btn btn--secondary" href="/register">Create an account</a>
+    <a class="btn btn--link" href="/forgot-password">Forgot your password?</a>
   </div>
 </form>
 
+<% if (resetDone) { %>
+  <div class="alert alert--success" role="status">
+    Your password was changed. Sign in with the new one.
+  </div>
+<% } %>
+
 <p class="form-note">
-  Password reset is not built yet: if you lose the password, ask a department administrator to
-  remove and re-create the record. Sessions expire after eight hours.
+  A reset link is valid for one hour and can be used once. Sessions expire after eight hours.
 </p>
 
 <%- include('../partials/footer') %>

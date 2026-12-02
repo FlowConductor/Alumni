@@ -17,6 +17,7 @@ Companion documents: [brand.md](brand.md) (brand guidelines) · [DESIGN.md](DESI
   - [Administrative CRM & Accreditation Analytics (For University Staff)](#administrative-crm--accreditation-analytics-for-university-staff)
 - [Tech Stack](#tech-stack)
 - [Project Structure (MVC)](#project-structure-mvc)
+- [Architecture: Layers and External Services](#architecture-layers-and-external-services)
 - [Getting Started](#getting-started)
 - [Current Routes](#current-routes)
 - [Authentication](#authentication)
@@ -141,17 +142,18 @@ The application follows the MVC (Model–View–Controller) pattern, adapted for
 
 ```
 MIS/
-├── server.js               Entry point: Express app, request logger, JSON middleware,
-│                           mounts controllers and Swagger UI, 404 + 5xx guardians
-├── package.json            Dependencies and npm scripts (start, dev, migrate, seed)
+├── server.js               Entry point: Express app, request logger, session, view locals,
+│                           route mounting, Swagger UI, 404 + 5xx guardians
+├── package.json            Dependencies (express, ejs, mysql2, express-session, nodemailer,
+│                           swagger-ui-express, dotenv) and npm scripts
 ├── README.md               This document
 ├── brand.md                Brand guidelines: name, tagline, voice, visual identity
 ├── DESIGN.md               Design system: tokens, components, responsive rules
 ├── ddd.md                  Domain design: entities, invariants, tables, relationships
 ├── Dockerfile              App image (node:20-alpine)
 ├── docker-compose.yml      app + migrate + seed + mysql services
-├── .env.example            Environment variable template
-├── .gitignore              Ignores node_modules/, .env, data/, logs/
+├── .env.example            Environment template, including the MAIL_* block
+├── .gitignore              Ignores node_modules/, .env, data/, logs/, output files
 ├── data/                   Legacy JSON data from the pre-MySQL phase (gitignored, unused)
 ├── logs/                   Runtime logs (gitignored, created on first error)
 │   └── error.logs          One entry per error handled by the 5xx Guardian
@@ -163,90 +165,109 @@ MIS/
 └── src/
     ├── middleware/         Cross-cutting request handling
     │   ├── logger.js       Request logger: prints "10:20:30 POST /api/users 201 18ms"
+    │   ├── auth.js         Auth guards: requireAuth, requireRole(...roles), currentUser
     │   ├── notFound.js     404 Guardian: unmatched routes -> JSON or the 404 page
     │   ├── errorHandler.js 5xx Guardian: terminal error handler, JSON or error page
-    │   ├── errorLog.js     Appends error entries to logs/error.logs
-    │   └── auth.js         Auth guards: requireAuth, requireRole(...roles), currentUser
+    │   └── errorLog.js     Appends error entries to logs/error.logs
     ├── lib/                Small shared helpers with no domain knowledge
     │   ├── password.js     scrypt hashing and verification (Node stdlib, no dependency)
     │   ├── session.js      Cookie name, secret, and flags for express-session
     │   ├── http.js         wantsJson() (HTML or JSON answer) and safeNext() (no open redirect)
     │   └── navigation.js   Role-driven menu model: which items a visitor sees
-    ├── controllers/        Controllers
-    │   ├── auth.controller.js     Auth controller: register, sign in, sign out
-    │   ├── me.controller.js       Me controller: the member's own pages (/me)
-    │   ├── user.controller.js      User controller: web CRUD (HTML pages + forms) for /users
-    │   ├── apiUser.controller.js   ApiUser controller: JSON CRUD for /api/users
-    │   ├── announcement.controller.js    Announcement controller: web CRUD (HTML pages + forms) for /announcements
-    │   ├── apiAnnouncement.controller.js  ApiAnnouncement controller: JSON CRUD for /api/announcements
-    │   ├── apiDonation.controller.js   ApiDonation controller: JSON CRUD for /api/donations (direct + nested)
-    │   ├── apiJobPosting.controller.js  ApiJobPosting controller: JSON CRUD for /api/job-postings (direct + nested)
-    │   └── apiApplication.controller.js  ApiApplication controller: JSON CRUD for /api/applications (direct + nested under users and job-postings)
-    │   ├── jobPosting.controller.js  JobPosting controller: web CRUD + apply form for /job-postings
-    │   └── admin.controller.js      Admin controller: /admin panel (roles, applications, donations)
-    ├── routes/             Route definitions (mapped to controllers)
-    │   ├── auth.js         /register, /login, /logout routes -> Auth controller
+    ├── controllers/        Controllers: validate, call a model or a service, choose the response
+    │   ├── auth.controller.js            Register, sign in, sign out; triggers the welcome mail
+    │   ├── passwordReset.controller.js   Forgot/reset password; calls the mail service
+    │   ├── me.controller.js              The member's own pages (/me)
+    │   ├── user.controller.js            Web CRUD (HTML pages + forms) for /users
+    │   ├── apiUser.controller.js         JSON CRUD for /api/users, including role changes
+    │   ├── announcement.controller.js    Web CRUD for /announcements
+    │   ├── apiAnnouncement.controller.js JSON CRUD for /api/announcements
+    │   ├── apiDonation.controller.js     JSON CRUD for /api/donations (direct + nested)
+    │   ├── apiJobPosting.controller.js   JSON CRUD for /api/job-postings (direct + nested)
+    │   ├── apiApplication.controller.js  JSON CRUD for /api/applications (direct + nested)
+    │   ├── jobPosting.controller.js      Web CRUD + apply form for /job-postings
+    │   └── admin.controller.js           The /admin panel, including the mail test
+    ├── services/           Business intent for anything outside the app
+    │   ├── mail.service.js   Renders a template, picks a provider, logs each send
+    │   └── rates.service.js  ECB rates cached for an hour; degrades when offline
+    ├── providers/          One external protocol per file
+    │   ├── mail/
+    │   │   ├── smtp.provider.js     SMTP through nodemailer (Mailtrap by default)
+    │   │   └── console.provider.js  Prints the message; needs no credentials
+    │   └── rates/
+    │       └── frankfurter.provider.js  Keyless HTTPS exchange rates
+    ├── routes/             Route definitions, each with its guard
+    │   ├── auth.js         /register, /login, /logout, /forgot-password, /reset-password/:token
     │   ├── general.js      / , /about , /hello , /hello/:name , /sum/... , /api/health
     │   ├── alumni.js       GET/POST /alumni (in-memory alumni model + seed data)
-    │   ├── apiUsers.js     /api/users routes -> ApiUser controller
     │   ├── users.js        /users routes -> User controller
+    │   ├── apiUsers.js     /api/users routes -> ApiUser controller
+    │   ├── me.js           /me routes -> Me controller, behind requireAuth
+    │   ├── announcements.js       /announcements routes -> Announcement controller
     │   ├── apiAnnouncements.js    /api/announcements routes -> ApiAnnouncement controller
     │   ├── apiDonations.js        /api/donations routes -> ApiDonation controller (direct)
-    │   ├── apiJobPostings.js     /api/job-postings routes -> ApiJobPosting controller (direct)
-    │   ├── apiUserResources.js    Nested routes under /api/users (donations, job-postings, applications by user)
-    │   ├── apiApplications.js     /api/applications routes -> ApiApplication controller (direct)
-    │   ├── apiJobPostingResources.js   Nested routes under /api/job-postings (applications per posting)
-    │   ├── jobPostings.js       /job-postings routes -> JobPosting controller (web UI)
-    │   ├── admin.js             /admin routes -> Admin controller, behind requireRole('admin')
-    │   └── me.js                /me routes -> Me controller, behind requireAuth
-    │   ├── announcements.js      /announcements routes -> Announcement controller
-    ├── models/             Models
-    │   ├── user.model.js      User model: create, findAll, findById, update, remove (CRUD) on the MySQL users table
-    │   ├── announcement.model.js  Announcement model: same CRUD on the MySQL announcements table
-    │   ├── donation.model.js    Donation model: CRUD on the donate table, joined to users (donor relationship)
-    │   ├── jobPosting.model.js  Job Posting model: CRUD on job_postings, optionally joined to users (poster relationship)
-    │   └── application.model.js Application model: CRUD on job_applications, joined to users and job_postings
-    ├── views/             View layer (EJS templates)
+    │   ├── apiJobPostings.js      /api/job-postings routes -> ApiJobPosting controller
+    │   ├── apiUserResources.js    Nested routes under /api/users
+    │   ├── apiApplications.js     /api/applications routes -> ApiApplication controller
+    │   ├── apiJobPostingResources.js  Nested routes under /api/job-postings
+    │   ├── jobPostings.js         /job-postings routes -> JobPosting controller (web UI)
+    │   └── admin.js               /admin routes -> Admin controller, requireRole('admin')
+    ├── models/             Models: the only code that touches storage
+    │   ├── user.model.js          CRUD on users, plus countByRole and updatePassword
+    │   ├── passwordReset.model.js Reset tokens: hashed, single use, one hour
+    │   ├── announcement.model.js  CRUD on announcements
+    │   ├── donation.model.js      CRUD on donate, joined to users (donor)
+    │   ├── jobPosting.model.js    CRUD on job_postings, optionally joined to users
+    │   └── application.model.js   CRUD on job_applications, joined to users and postings
+    ├── views/              View layer (EJS templates)
     │   ├── home.ejs               Home page (GET /)
     │   ├── about.ejs              About page (GET /about)
-    │   ├── error.ejs              Error page (400/404/409/500)
+    │   ├── error.ejs              Error page (400/403/404/409/500/502)
     │   ├── 404.ejs                Generic 404 page rendered by the 404 Guardian
+    │   ├── partials/              Shared layout fragments included by every page
+    │   │   ├── head.ejs           head: title, viewport, stylesheet
+    │   │   ├── nav.ejs            Skip link, role-filtered menu, opens main
+    │   │   └── footer.ejs         Closes main, site footer
     │   ├── auth/
     │   │   ├── login.ejs          Sign-in form (GET /login)
-    │   │   └── register.ejs       Registration form (GET /register)
-    │   ├── partials/              Shared layout fragments included by every page
-    │   │   ├── head.ejs           <head>: title, viewport, stylesheet
-    │   │   ├── nav.ejs            Skip link, top navigation, opens <main>
-    │   │   └── footer.ejs         Closes <main>, site footer
-    │   └── users/
-    │       ├── index.ejs          User list page (GET /users)
-    │       ├── create.ejs         Create form page (GET /users/new)
-    │       ├── details.ejs        User detail page (GET /users/:id)
-    │       ├── edit.ejs           Edit form page (GET /users/:id/edit)
-    │   └── announcements/
-    │       ├── index.ejs          Announcement list page (GET /announcements)
-    │       ├── create.ejs         Create form page (GET /announcements/new)
-    │       ├── details.ejs        Announcement detail page (GET /announcements/:id)
-    │       └── edit.ejs           Edit form page (GET /announcements/:id/edit)
-    │   └── jobPostings/
-    │       ├── index.ejs          Job posting list page (GET /job-postings)
-    │       ├── create.ejs         Create form page (GET /job-postings/new)
-    │       ├── details.ejs        Posting detail page with applications + apply form (GET /job-postings/:id)
-    │       └── edit.ejs           Edit form page (GET /job-postings/:id/edit)
+    │   │   ├── register.ejs       Registration form (GET /register)
+    │   │   ├── forgot.ejs         Request a reset link (GET /forgot-password)
+    │   │   └── reset.ejs          Choose a new password (GET /reset-password/:token)
+    │   ├── mail/                  Email bodies, rendered by the mail service
+    │   │   ├── welcome.ejs        Sent after a successful registration
+    │   │   ├── password-reset.ejs Sent by /forgot-password
+    │   │   └── test.ejs           Sent from /admin/mail
     │   ├── me/
-    │       ├── profile.ejs       The member's own page: record, applications, donations (GET /me)
-    │       └── edit.ejs          Edit form for own username and email (GET /me/edit)
+    │   │   ├── profile.ejs        The member's own page (GET /me)
+    │   │   └── edit.ejs           Edit own username and email (GET /me/edit)
+    │   ├── users/
+    │   │   ├── index.ejs          User list page (GET /users)
+    │   │   ├── create.ejs         Create form page (GET /users/new)
+    │   │   ├── details.ejs        User detail page (GET /users/:id)
+    │   │   └── edit.ejs           Edit form page (GET /users/:id/edit)
+    │   ├── announcements/
+    │   │   ├── index.ejs          Announcement list page
+    │   │   ├── create.ejs         Create form page
+    │   │   ├── details.ejs        Announcement detail page
+    │   │   └── edit.ejs           Edit form page
+    │   ├── jobPostings/
+    │   │   ├── index.ejs          Job posting list page
+    │   │   ├── create.ejs         Create form page
+    │   │   ├── details.ejs        Posting detail with applications + apply form
+    │   │   └── edit.ejs           Edit form page
     │   └── admin/
-    │       ├── _tabs.ejs         Panel navigation shared by the four admin pages
-    │       ├── overview.ejs      Dashboard: counts, accounts by role, latest rows (GET /admin)
-    │       ├── users.ejs         Accounts with a role selector (GET /admin/users)
-    │       ├── applications.ejs  Application triage (GET /admin/applications)
-    │       └── donations.ejs     Donation ledger and record form (GET /admin/donations)
+    │       ├── _tabs.ejs          Panel navigation shared by the admin pages
+    │       ├── overview.ejs       Dashboard: counts, roles, latest rows (GET /admin)
+    │       ├── users.ejs          Accounts with a role selector (GET /admin/users)
+    │       ├── applications.ejs   Application triage (GET /admin/applications)
+    │       ├── donations.ejs      Donation ledger (GET /admin/donations)
+    │       └── mail.ejs           Provider status and the test form (GET /admin/mail)
     ├── db/                 Data layer tooling
     │   ├── database.js     Shared mysql2 connection pool (reads .env)
-    │   ├── migrate.js      Migration runner (tracks applied files in `migrations`)
-    │   ├── seed.js         Seeder: bootstrap administrator + 20 users, 40 donations, 15 postings, 20 applications
-    │   ├── migrations/     Hand-written SQL migrations 001-006
+    │   ├── migrate.js      Migration runner (tracks applied files in migrations)
+    │   ├── seed.js         Seeder: bootstrap administrator + 20 users, 40 donations,
+    │   │                   15 postings, 20 applications
+    │   ├── migrations/     Hand-written SQL migrations 001-008
     │   └── factories/      Record factories used by the seeder
     └── docs/               API documentation
         └── openapi.js      OpenAPI 3.0 spec served by Swagger UI at /api-docs
@@ -261,6 +282,8 @@ MIS/
 | View | `src/views/*.ejs` (web) and JSON responses (API) | EJS templates: `users/index.ejs` (list), `users/create.ejs` (create form), `users/details.ejs` (detail), `users/edit.ejs` (edit form), `error.ejs` (error pages); the ApiUser controller's JSON output is the API's view |
 | Controller | `src/controllers/user.controller.js` (web) and `src/controllers/apiUser.controller.js` (API) | Full CRUD functions: validate input, call the model, produce the response — HTML pages and redirects for the web, JSON + status codes for the API |
 | Routes | `src/routes/*.js` | Map URLs and HTTP methods to controller functions: `apiUsers.js` → ApiUser controller (`/api/users`), `users.js` → User controller (`/users`), `alumni.js` and `general.js` → inline handlers |
+| Service | `src/services/*.js` | What the app wants to happen outside itself: send a welcome mail, mail a reset link, total donations in one currency. Renders the email template, picks a provider, caches, and decides what a failure means for the page |
+| Provider | `src/providers/**/*.js` | One external protocol per file: SMTP through nodemailer (Mailtrap), the console fallback, and the ECB rates API. Normalises the answer the service returns |
 | Middleware | `src/middleware/*.js` | Cross-cutting concerns outside MVC: request logging (`logger.js`), access guards (`auth.js`), unmatched-route handling (`notFound.js`), terminal error handling and error logging (`errorHandler.js`, `errorLog.js`) |
 | Wiring | `server.js` | Creates the Express app, mounts the request logger, the route files (which map to controllers) at their base paths, serves Swagger UI, and closes the chain with the 404 and 5xx guardians |
 
@@ -277,6 +300,63 @@ Client request
 ```
 
 A POST to `/api/users`, for example: `server.js` parses the JSON body, the controller in `src/routes/users.js` validates `username` and `email`, the model in `src/models/user.model.js` inserts the record into the MySQL `users` table and returns it, and the controller sends back `201` with the created user. The logger then prints `10:20:30 POST /api/users 201 18ms`.
+
+## Architecture: Layers and External Services
+
+MVC describes one request inside the app. Anything that leaves the app goes through two more layers, so a controller never knows whether a service talks to SMTP, HTTP, or nothing at all:
+
+```
+Controller  ──►  Service  ──►  Provider  ──►  External service
+   │                │              │                │
+auth.controller  mail.service   smtp.provider    Mailtrap sandbox (SMTP)
+admin.controller mail.service   console.provider  terminal (no credentials needed)
+admin.controller rates.service  frankfurter      European Central Bank rates (HTTPS)
+```
+
+| Layer | Location | Owns | Never does |
+|-------|----------|------|------------|
+| Controller | `src/controllers/` | HTTP shape: validate, call the model, call a service, choose the status code and the view | opens a socket, builds an email body, knows a host name |
+| Service | `src/services/` | The intent: "send a welcome mail", "render a reset link", "total the donations in TRY". Picks the provider, renders templates, caches, decides what a failure means for the page | touches `req`/`res`, decides routing or authorization |
+| Provider | `src/providers/` | One external protocol: SMTP, or an HTTP API. Translates the service's request into that protocol and normalises the answer | contains business rules or HTML |
+| Configuration | `.env` + `src/lib/` | The endpoint, credentials, and flags read by the providers | lives in code |
+
+Why the split pays off, concretely: the mail service has two providers, so a laptop with no Mailtrap account still registers, resets a password, and runs the admin test — the console provider prints the message instead of sending it. Switching to Mailtrap, or to a production SMTP server, is a change to `.env` only. The same shape is used for exchange rates: `rates.service.js` caches for an hour and degrades to "rates unavailable" when the free API cannot be reached, so the dashboard renders either way.
+
+### Outbound services
+
+| Service | Provider file | Used by | Credentials | Failure behaviour |
+|---------|---------------|---------|-------------|-------------------|
+| Mail (SMTP) | `src/providers/mail/smtp.provider.js` — Mailtrap sandbox by default | `mail.service.js`: welcome mail on register, password reset, admin test | `MAIL_HOST`, `MAIL_PORT`, `MAIL_USER`, `MAIL_PASS` | Registration still succeeds (the failure is logged); the reset form answers `502` because the visitor is waiting for a link |
+| Mail (console) | `src/providers/mail/console.provider.js` | same, when no SMTP credentials exist | none | never fails; prints the body to the terminal |
+| Exchange rates | `src/providers/rates/frankfurter.provider.js` | `rates.service.js`: donation total in the admin dashboard | none (ECB reference rates, keyless) | total falls back to the raw sum and the tile says so; cached for an hour |
+
+### Mailing
+
+Every message is built from a template in `src/views/mail/` and sent through `src/services/mail.service.js`, which logs one line per send:
+
+```
+mail smtp -> senol@example.com "MIS Alumni Portal — test message" <72789af8-...@mis-alumni.local>
+```
+
+| Message | Trigger | Template |
+|---------|---------|----------|
+| Welcome | `POST /register`, after the account and the session exist | `mail/welcome.ejs` |
+| Password reset | `POST /forgot-password`, one hour and one use | `mail/password-reset.ejs` |
+| Test | `POST /admin/mail`, sent by an administrator | `mail/test.ejs` |
+
+Mailtrap setup, in its own words: create a free account, open **Email Testing → Inboxes → SMTP Settings**, and copy the host, port, username, and password into `.env`. The sandbox captures every message, so nothing reaches a real recipient — which is why the admin test page is safe to use with any address.
+
+```env
+MAIL_PROVIDER=smtp
+MAIL_HOST=sandbox.smtp.mailtrap.io
+MAIL_PORT=2525
+MAIL_USER=your-mailtrap-smtp-user
+MAIL_PASS=your-mailtrap-smtp-password
+MAIL_FROM=MIS Alumni Portal <no-reply@mis-alumni.local>
+PORTAL_URL=http://localhost:3000
+```
+
+`MAIL_PROVIDER=console` (or leaving the credentials empty) keeps the portal working without an account. The admin panel's **Mail** page shows which provider is live, the host, and the From line — never the password.
 
 ## Getting Started
 
@@ -432,6 +512,8 @@ The backend's development server (Express) exposes the following starter routes 
 | POST | `/admin/donations` | Admin | Records a donation for an existing member: `user_id`, `amount`, `currency`, `campaign`, `status` |
 | POST | `/admin/donations/{id}/status` | Admin | Moves a donation to `pending`, `completed`, or `failed` |
 | POST | `/admin/donations/{id}/delete` | Admin | Removes a donation; `completed` rows are accounting history and are refused |
+| GET | `/admin/mail` | Admin | Mail page (EJS view: `admin/mail.ejs`) — live provider, host, From line, and the test form |
+| POST | `/admin/mail` | Admin | Sends one test message through the mail service and reports the message id, accepted recipients, and any preview link; `400` for an invalid address, `502` when the provider refuses |
 | GET | `/api/users` | Signed in | Returns the list of saved users (JSON) |
 | GET | `/api/users/{id}` | Signed in | Returns a single user by id, or `404` if not found |
 | DELETE | `/api/users/{id}` | Admin | Deletes the user with the given id and returns the removed record, or `404` if not found |
@@ -439,6 +521,10 @@ The backend's development server (Express) exposes the following starter routes 
 | POST | `/api/users` | Staff or admin | Creates a user. Request body: `username` and `email` (both required). Returns `201` with the created record — `{"id": 21, "username": "...", "email": "...", "role": "alumni"}` — so a client can follow up with `/api/users/{id}`; duplicate username/email returns `409`. Users are stored in the MySQL `users` table |
 | GET | `/login` | Public | Sign-in form (EJS view: `auth/login.ejs`). A signed-in visitor is redirected to `/users` |
 | POST | `/login` | Public | Verifies the password against the stored scrypt hash, starts a session, then redirects to `next` (the page the guard turned away) or to `/users`. `400` for missing fields, `401` for an unknown email or a wrong password (same message for both) |
+| GET | `/forgot-password` | Public | Request a reset link (EJS view: `auth/forgot.ejs`). The same message is shown whether or not the address exists |
+| POST | `/forgot-password` | Public | Issues a one-hour, single-use token and sends the link through the mail service. `400` for an invalid address, `502` when the provider refuses the message |
+| GET | `/reset-password/{token}` | Public | New-password form (EJS view: `auth/reset.ejs`); `400` when the token is unknown, used, or expired |
+| POST | `/reset-password/{token}` | Public | Stores the new scrypt hash, spends the token, redirects to `/login?reset=1`; `400` for a short password or a mismatch |
 | POST | `/logout` | Public | Destroys the session and clears the cookie, then redirects to `/`. POST only, so a link cannot end a session by accident |
 | GET | `/me` | Signed in | The member's own page (EJS view: `me/profile.ejs`) — record, applications, donations, postings published; session-only, no id in the URL |
 | GET | `/me/edit` | Signed in | Edit form for the member's own username and email (EJS view: `me/edit.ejs`) |
@@ -470,6 +556,8 @@ The portal authenticates with a server-side session and a scrypt password hash. 
 | `/me` | GET | Signed in | The member's own record, applications, donations, and any postings they published |
 | `/me/edit` | GET | Signed in | Edit form for the member's own username and email |
 | `/me` | POST | Signed in | Saves those two fields, refreshes the session copy, and redirects with a notice. `400` for an invalid username or email, `409` for a duplicate |
+| `/forgot-password` | GET, POST | Public | Request a reset link; the answer is the same for every address |
+| `/reset-password/{token}` | GET, POST | Public | Choose a new password; the token works once, within an hour |
 
 **What the session holds.** Only `{id, username, role}` — never the password hash, never the email. The cookie is `mis.sid`, `HttpOnly`, `SameSite=Lax`, `Secure` outside development, and lasts eight hours. Because the role travels in the session, a role change takes effect at the next sign-in; that is deliberate, so a demotion cannot half-apply in the middle of a request.
 
@@ -477,7 +565,9 @@ The portal authenticates with a server-side session and a scrypt password hash. 
 
 **Where the code lives.** `src/controllers/auth.controller.js` (register, sign in, sign out), `src/controllers/me.controller.js` (the member's own pages), `src/lib/password.js` (hash and verify), `src/lib/session.js` (cookie name, secret, flags), `src/lib/http.js` (`safeNext`, which keeps `?next=` from becoming an open redirect), and `src/middleware/auth.js` (the guards described in [Access Control](#access-control-route-guards)).
 
-**Not implemented yet, and deliberately absent from the UI:** password change and reset, email verification, "remember me", rate limiting or account lockout, and multi-device session listing. Sessions live in the process memory (`MemoryStore`), so signing in again is required after a restart and a second app instance would need a shared store. The `register` and `me` forms also do not collect profile data beyond username and email: graduation year, employer, and the rest belong to the Alumni Directory module, which is still a plan.
+**Password reset, now implemented.** `POST /forgot-password` issues a random 32-byte token, stores only its SHA-256 hash in `password_resets` (migration 008) with a one-hour expiry, and mails the link through the mail service. `POST /reset-password/{token}` accepts the token once, writes the new scrypt hash through `UserModel.updatePassword`, and spends the row. The request form answers identically for a registered and an unknown address, so it cannot be used to enumerate accounts.
+
+**Not implemented yet, and deliberately absent from the UI:** changing the password from inside the account (only the emailed reset path exists), email verification, "remember me", rate limiting or account lockout, and multi-device session listing. Sessions live in the process memory (`MemoryStore`), so signing in again is required after a restart and a second app instance would need a shared store. The `register` and `me` forms also do not collect profile data beyond username and email: graduation year, employer, and the rest belong to the Alumni Directory module, which is still a plan.
 
 ## Access Control (Route Guards)
 
@@ -505,7 +595,7 @@ Roles are stored in `users.role` and copied into the session at sign-in, so a ro
 | Applying to a posting (`POST /job-postings/{id}/apply`, `POST /api/applications`) | — | — | yes | — | — |
 | Deleting a user (`DELETE /api/users/{id}`, `POST /users/{id}/delete`) | — | — | — | — | yes |
 | Changing a role (`POST /admin/users/{id}/role`, `PATCH /api/users/{id}` with `role`) | — | — | — | — | yes |
-| The admin panel (`/admin`, `/admin/users`, `/admin/applications`, `/admin/donations`) | — | — | — | — | yes |
+| The admin panel (`/admin`, `/admin/users`, `/admin/applications`, `/admin/donations`, `/admin/mail`) | — | — | — | — | yes |
 
 Two known gaps, documented rather than hidden: job postings have no company owner column yet, so employers cannot create or edit a posting (only staff and administrators can); and `POST /api/applications` does not check that `user_id` matches the caller — an alumnus can currently apply on someone else's behalf.
 
@@ -799,6 +889,15 @@ Contributions are welcome. Since the project has no code yet, the most valuable 
 **TBD** — the license for this project has not been chosen yet. Until a license is decided and a `LICENSE` file is added, all rights are reserved.
 
 ## Changelog
+
+### 2026-12-01 — Service layer, Mailtrap mail, password reset, exchange rates
+
+- `src/services/` and `src/providers/` introduce the controller -> service -> provider flow, documented in the README's Architecture section with the outbound services table.
+- Mail travels through `mail.service.js`: an SMTP provider (Mailtrap sandbox by default, nodemailer underneath) and a console provider so a fresh clone works with no credentials. Every send logs one line with the provider and message id.
+- `POST /register` now sends a welcome mail, and the new `/forgot-password` + `/reset-password/{token}` pair mails a single-use, one-hour link; migration 008 adds `password_resets`, which stores only a SHA-256 hash of the token.
+- `/admin/mail` shows the live provider, host, and From line, and sends a test message that reports its message id, accepted recipients, and preview link.
+- Second external service: `rates.service.js` + `frankfurter.provider.js` convert the donation ledger into TRY at ECB reference rates, cached for an hour and degrading to the raw sum when the API is unreachable.
+- `.env.example` documents the `MAIL_*` block and `PORTAL_URL`.
 
 ### 2026-11-25 — Member pages and the auth documentation
 

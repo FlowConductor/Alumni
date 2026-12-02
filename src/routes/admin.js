@@ -20,6 +20,9 @@ router.get('/applications', adminController.applications);
 router.post('/applications/:id/status', adminController.updateApplicationStatus);
 router.post('/applications/:id/delete', adminController.removeApplication);
 
+router.get('/mail', adminController.mail);
+router.post('/mail', adminController.sendTestMail);
+
 router.get('/donations', adminController.donations);
 router.post('/donations', adminController.createDonation);
 router.post('/donations/:id/status', adminController.updateDonationStatus);

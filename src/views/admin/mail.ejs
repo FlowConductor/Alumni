@@ -1,0 +1,123 @@
+<%- include('../partials/head', { title: 'Mail' }) %>
+<%- include('../partials/nav', { active: 'admin' }) %>
+
+<div class="page-header">
+  <div class="page-header__text">
+    <span class="eyebrow">Administration</span>
+    <h1>Mail</h1>
+    <p class="page-subtitle">
+      Which provider the portal sends through, and a form to prove it works. The test message goes
+      through the same service layer as the welcome and password-reset messages, so a mail that
+      arrives here is a mail the portal can deliver.
+    </p>
+  </div>
+  <div class="page-header__actions">
+    <a class="btn btn--secondary" href="/admin">Overview</a>
+  </div>
+</div>
+
+<%- include('_tabs', { tab: 'mail' }) %>
+
+<% if (notice) { %>
+  <div class="alert alert--success" role="status"><%= notice %></div>
+<% } %>
+<% if (error) { %>
+  <div class="alert alert--danger" role="alert"><%= error %></div>
+<% } %>
+
+<div class="card">
+  <div class="section-head">
+    <h2>Provider</h2>
+    <span class="section-head__meta">
+      <% if (status.configured) { %>Sending through a real mail server<% } else { %>Messages are printed to the server log<% } %>
+    </span>
+  </div>
+  <dl class="definition-list">
+    <div>
+      <dt>Provider</dt>
+      <dd><span class="pill pill--<%= status.configured ? 'accepted' : 'neutral' %>"><%= status.name %></span></dd>
+    </div>
+    <div>
+      <dt>From</dt>
+      <dd><%= status.from %></dd>
+    </div>
+    <div>
+      <dt>Host</dt>
+      <dd>
+        <% if (status.host) { %>
+          <span class="num"><%= status.host %>:<%= status.port %></span>
+        <% } else { %>
+          not configured — set MAIL_HOST, MAIL_USER, and MAIL_PASS in .env
+        <% } %>
+      </dd>
+    </div>
+    <div>
+      <dt>Configuration</dt>
+      <dd>
+        <span class="num">MAIL_PROVIDER=<%= status.name %></span>
+        <% if (!status.configured) { %>
+          <span class="card__meta">The console provider keeps the portal usable without credentials.</span>
+        <% } %>
+      </dd>
+    </div>
+  </dl>
+</div>
+
+<form class="form" method="POST" action="/admin/mail">
+  <fieldset>
+    <legend>Send a test message</legend>
+
+    <div class="field">
+      <label for="to">Recipient <span class="required">(required)</span></label>
+      <input type="email" id="to" name="to" value="<%= values.to %>" required
+             maxlength="255" autocomplete="off">
+      <p class="hint">
+        With the Mailtrap sandbox any address is accepted and the message is held in the inbox;
+        nothing leaves Mailtrap.
+      </p>
+    </div>
+  </fieldset>
+
+  <div class="form-actions">
+    <a class="btn btn--secondary" href="/admin/mail">Reset</a>
+    <button class="btn btn--primary" type="submit">Send test message</button>
+  </div>
+</form>
+
+<% if (failure) { %>
+  <div class="alert alert--danger" role="alert"><%= failure %></div>
+<% } %>
+
+<% if (result) { %>
+  <div class="alert alert--success" role="status">
+    The provider accepted the message for <%= result.to || values.to %>.
+  </div>
+  <div class="card">
+    <div class="section-head">
+      <h2>Last send</h2>
+      <span class="section-head__meta">Reported by the <%= result.provider %> provider</span>
+    </div>
+    <dl class="definition-list">
+      <div>
+        <dt>Message id</dt>
+        <dd><span class="num"><%= result.messageId %></span></dd>
+      </div>
+      <div>
+        <dt>Accepted</dt>
+        <dd><%= result.accepted && result.accepted.length ? result.accepted.join(', ') : 'not reported' %></dd>
+      </div>
+      <div>
+        <dt>Host</dt>
+        <dd><%= result.host || 'console provider — see the server log' %></dd>
+      </div>
+      <% if (result.previewUrl) { %>
+        <div>
+          <dt>Preview</dt>
+          <dd><a href="<%= result.previewUrl %>" rel="noreferrer noopener" target="_blank">Open the message</a></dd>
+        </div>
+      <% } %>
+    </dl>
+  </div>
+<% } %>
+
+<%- include('../partials/footer') %>

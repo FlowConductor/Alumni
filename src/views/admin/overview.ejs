@@ -33,8 +33,17 @@
   </div>
   <div class="stat">
     <span class="stat__label">Donations</span>
-    <span class="stat__value"><%= counts.totalDonations.toLocaleString('en-US') %></span>
-    <span class="stat__meta"><%= counts.donations %> records, all currencies summed</span>
+    <span class="stat__value"><%= counts.donationTotal.total.toLocaleString('en-US') %> TRY</span>
+    <span class="stat__meta">
+      <% if (counts.donationTotal.available) { %>
+        <%= counts.donations %> records converted at ECB rates<%= counts.donationTotal.date ? ' (' + counts.donationTotal.date + ')' : '' %>
+        <% if (counts.donationTotal.missing.length > 0) { %>
+          — no rate for <%= counts.donationTotal.missing.join(', ') %>
+        <% } %>
+      <% } else { %>
+        <%= counts.donations %> records; exchange rates unavailable, raw sum <%= counts.totalDonations.toLocaleString('en-US') %>
+      <% } %>
+    </span>
   </div>
   <div class="stat">
     <span class="stat__label">Job postings</span>

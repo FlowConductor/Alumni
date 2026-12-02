@@ -13,6 +13,8 @@ const AnnouncementModel = require('../models/announcement.model');
 const DonationModel = require('../models/donation.model');
 const JobPostingModel = require('../models/jobPosting.model');
 const ApplicationModel = require('../models/application.model');
+const mailService = require('../services/mail.service');
+const ratesService = require('../services/rates.service');
 
 const ROLES = UserModel.ROLES;
 const APPLICATION_STATUSES = ['pending', 'reviewed', 'accepted', 'rejected'];
@@ -64,6 +66,9 @@ async function overview(req, res) {
   }));
 
   const totalDonations = donations.reduce((sum, donation) => sum + donation.amount, 0);
+  // Second external service: every donation converted into TRY at ECB reference
+  // rates. A rates outage must not break the dashboard, so this degrades to null.
+  const donationTotal = await ratesService.donationsInBase(donations);
   const openPostings = postings.filter((posting) => posting.status === 'open').length;
   const pendingApplications = applications.filter((application) => application.status === 'pending').length;
 
@@ -77,6 +82,7 @@ async function overview(req, res) {
       applications: applications.length,
       donations: donations.length,
       totalDonations,
+      donationTotal,
     },
     byRole,
     openPostings,
@@ -266,6 +272,56 @@ async function donations(req, res) {
   });
 }
 
+// READ — the mail page: which provider is wired, and a form to send a test message.
+async function mail(req, res) {
+  res.render('admin/mail', {
+    status: mailService.status(),
+    result: null,
+    failure: null,
+    values: { to: req.session.user.email || '' },
+    notice: req.query.notice || null,
+    error: req.query.error || null,
+  });
+}
+
+// CREATE — send one test message through the service layer. Rendered directly
+// rather than redirected, so the message id and any preview link stay on screen.
+async function sendTestMail(req, res) {
+  const to = String(req.body.to || '').trim();
+
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) {
+    return res.status(400).render('admin/mail', {
+      status: mailService.status(),
+      result: null,
+      failure: 'Enter a valid email address to send the test to.',
+      values: { to },
+      notice: null,
+      error: null,
+    });
+  }
+
+  try {
+    const result = await mailService.sendTest(to, `${req.session.user.username} (${req.session.user.role})`);
+    return res.render('admin/mail', {
+      status: mailService.status(),
+      result,
+      failure: null,
+      values: { to },
+      notice: null,
+      error: null,
+    });
+  } catch (err) {
+    return res.status(502).render('admin/mail', {
+      status: mailService.status(),
+      result: null,
+      failure: `The provider refused the message: ${err.message}`,
+      values: { to },
+      notice: null,
+      error: null,
+    });
+  }
+}
+
 module.exports = {
   overview,
   users,
@@ -278,4 +334,6 @@ module.exports = {
   createDonation,
   updateDonationStatus,
   removeDonation,
+  mail,
+  sendTestMail,
 };
