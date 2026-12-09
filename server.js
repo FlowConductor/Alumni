@@ -1,5 +1,7 @@
 const path = require('path');
-require('dotenv').config();
+const { loadEnv } = require('./src/lib/env');
+
+loadEnv();
 const express = require('express');
 const swaggerUi = require('swagger-ui-express');
 const generalRoutes = require('./src/routes/general');
@@ -26,6 +28,9 @@ const { navigationFor } = require('./src/lib/navigation');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
+
+// Render terminates TLS at its reverse proxy; trust it so secure session cookies work.
+app.set('trust proxy', 1);
 
 app.set('view engine', 'ejs');
 app.set('views', path.join(__dirname, 'src', 'views'));

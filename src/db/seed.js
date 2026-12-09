@@ -3,8 +3,8 @@
 // from the factories.
 // Usage: node src/db/seed.js  (or npm run seed)
 
-require('dotenv').config();
 const mysql = require('mysql2/promise');
+const { dbConfig } = require('./database');
 const userFactory = require('./factories/user.factory');
 const donationFactory = require('./factories/donation.factory');
 const jobPostingFactory = require('./factories/jobPosting.factory');
@@ -24,14 +24,9 @@ const ADMIN_EMAIL = process.env.SEED_ADMIN_EMAIL || 'admin@mis-alumni.local';
 const ADMIN_PASSWORD = process.env.SEED_ADMIN_PASSWORD || 'mis-alumni-admin';
 
 async function run() {
-  const connection = await mysql.createConnection({
-    host: process.env.DB_HOST || 'localhost',
-    port: Number(process.env.DB_PORT) || 3306,
-    user: process.env.DB_USER || 'root',
-    password: process.env.DB_PASSWORD,
-    database: process.env.DB_NAME || 'mis_alumni',
-    multipleStatements: true,
-  });
+  const connection = await mysql.createConnection(
+    dbConfig({ multipleStatements: true })
+  );
 
   try {
     const users = userFactory.make(USER_COUNT);

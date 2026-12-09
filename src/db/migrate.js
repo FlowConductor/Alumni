@@ -2,22 +2,17 @@
 // against the MySQL database, tracking applied ones in a `migrations` table.
 // Usage: npm run migrate
 
-require('dotenv').config();
 const fs = require('fs');
 const path = require('path');
 const mysql = require('mysql2/promise');
+const { dbConfig } = require('./database');
 
 const MIGRATIONS_DIR = path.join(__dirname, 'migrations');
 
 async function run() {
-  const connection = await mysql.createConnection({
-    host: process.env.DB_HOST || 'localhost',
-    port: Number(process.env.DB_PORT) || 3306,
-    user: process.env.DB_USER || 'root',
-    password: process.env.DB_PASSWORD,
-    database: process.env.DB_NAME || 'mis_alumni',
-    multipleStatements: true,
-  });
+  const connection = await mysql.createConnection(
+    dbConfig({ multipleStatements: true })
+  );
 
   try {
     await connection.query(`CREATE TABLE IF NOT EXISTS migrations (
@@ -62,6 +57,9 @@ run()
     process.exit(0);
   })
   .catch((err) => {
-    console.error('Migration failed:', err.message);
+    console.error('Migration failed:', err.message || err.code || err);
+    if (Array.isArray(err.errors)) {
+      err.errors.forEach((e) => console.error(' -', e.message || e.code || e));
+    }
     process.exit(1);
   });
