@@ -6,5 +6,7 @@
 -- role defaults to 'alumni': self-service registration never chooses a role.
 
 ALTER TABLE users
-  ADD COLUMN password_hash VARCHAR(255) NULL AFTER email,
+  ADD COLUMN password_hash VARCHAR(255) NULL AFTER email;
+
+ALTER TABLE users
   ADD COLUMN role ENUM('alumni','employer','staff','admin') NOT NULL DEFAULT 'alumni' AFTER password_hash;
